@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shop đơn giản</title>
+  <style>
+    body {font-family: Arial; margin:0; background:#f5f5f5}
+    header {background:#ee4d2d; color:white; padding:15px; text-align:center}
+    .container {padding:20px}
+    .filter {margin-bottom:20px}
+    .products {display:grid; grid-template-columns: repeat(auto-fill, minmax(200px,1fr)); gap:15px}
+    .card {background:white; padding:10px; border-radius:10px; box-shadow:0 2px 5px rgba(0,0,0,0.1)}
+    .card img {width:100%; border-radius:10px}
+    .price {color:#ee4d2d; font-weight:bold}
+    button {background:#ee4d2d; color:white; border:none; padding:8px; border-radius:5px; cursor:pointer}
+    button:hover {opacity:0.8}
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Shop Mini</h1>
+</header>
+
+<div class="container">
+
+  <div class="filter">
+    <label>Lọc theo giá: </label>
+    <select id="priceFilter" onchange="filterProducts()">
+      <option value="all">Tất cả</option>
+      <option value="low">Dưới 200k</option>
+      <option value="mid">200k - 500k</option>
+      <option value="high">Trên 500k</option>
+    </select>
+  </div>
+
+  <h2>🔥 Đề xuất</h2>
+  <div class="products" id="recommended"></div>
+
+  <h2>🛒 Tất cả sản phẩm</h2>
+  <div class="products" id="productList"></div>
+
+</div>
+
+<script>
+  const products = [
+    {name:"Áo thun", price:150, img:"https://via.placeholder.com/200", recommend:true},
+    {name:"Quần jean", price:300, img:"https://via.placeholder.com/200", recommend:true},
+    {name:"Giày sneaker", price:600, img:"https://via.placeholder.com/200", recommend:false},
+    {name:"Tai nghe", price:450, img:"https://via.placeholder.com/200", recommend:true},
+    {name:"Balo", price:250, img:"https://via.placeholder.com/200", recommend:false}
+  ];
+
+  function displayProducts(list, elementId) {
+    const container = document.getElementById(elementId);
+    container.innerHTML = "";
+    list.forEach(p => {
+      container.innerHTML += `
+        <div class="card">
+          <img src="${p.img}">
+          <h3>${p.name}</h3>
+          <p class="price">${p.price}k</p>
+          <button>Mua</button>
+        </div>
+      `;
+    });
+  }
+
+  function filterProducts() {
+    const value = document.getElementById("priceFilter").value;
+    let filtered = products;
+
+    if (value === "low") filtered = products.filter(p => p.price < 200);
+    if (value === "mid") filtered = products.filter(p => p.price >= 200 && p.price <= 500);
+    if (value === "high") filtered = products.filter(p => p.price > 500);
+
+    displayProducts(filtered, "productList");
+  }
+
+  // load ban đầu
+  displayProducts(products.filter(p=>p.recommend), "recommended");
+  displayProducts(products, "productList");
+</script>
+
+</body>
+</html>
