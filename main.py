@@ -28,6 +28,42 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 DATABASE_PATH = os.path.join(BASE_DIR, "shopacc.sqlite3")
 DEFAULT_SECRET = "change-this-secret-before-deploy"
 
+ENV = os.environ.get("FLASK_ENV", os.environ.get("SHOPACC_ENV", "development")).strip().lower()
+IS_PROD = ENV in {"production", "prod"}
+DEBUG = (
+    os.environ.get("SHOPACC_DEBUG", "0").strip().lower() in {"1", "true", "yes", "on"}
+    and not IS_PROD
+)
+
+raw_secret = os.environ.get("SHOPACC_SECRET_KEY", "").strip()
+raw_mgmt_key = os.environ.get("SHOPACC_ADMIN_MANAGEMENT_KEY", "").strip()
+raw_admin_pwd = os.environ.get("SHOPACC_ADMIN_PASSWORD", "").strip()
+
+if IS_PROD:
+    if not raw_secret or raw_secret == DEFAULT_SECRET:
+        raise RuntimeError(
+            "Lỗi bảo mật nghiêm ngặt: Biến môi trường SHOPACC_SECRET_KEY bắt buộc phải được thiết lập bằng khóa an toàn trong môi trường production."
+        )
+    if not raw_mgmt_key or raw_mgmt_key == "ManageKey@2026!":
+        raise RuntimeError(
+            "Lỗi bảo mật nghiêm ngặt: Biến môi trường SHOPACC_ADMIN_MANAGEMENT_KEY bắt buộc phải được thay đổi trong môi trường production."
+        )
+    if raw_admin_pwd and raw_admin_pwd == "Owner@2026!":
+        raise RuntimeError(
+            "Lỗi bảo mật nghiêm ngặt: Không được sử dụng mật khẩu admin mặc định trong môi trường production."
+        )
+
+SECRET_KEY = raw_secret or DEFAULT_SECRET
+ADMIN_MANAGEMENT_KEY = raw_mgmt_key or "ManageKey@2026!"
+ADMIN_SEED_PASSWORD = raw_admin_pwd or "Owner@2026!"
+ADMIN_SEED_NAME = os.environ.get("SHOPACC_ADMIN_NAME", "Shop Owner").strip()
+ADMIN_SEED_EMAIL = os.environ.get("SHOPACC_ADMIN_EMAIL", "owner@shopacc.local").strip().lower()
+
+ENABLE_SANDBOX_PAYMENT = (
+    os.environ.get("SHOPACC_ENABLE_SANDBOX", "0").strip().lower() in {"1", "true", "yes", "on"}
+    and not IS_PROD
+)
+
 SEGMENTS = [
     {
         "id": "under-1m",
@@ -63,23 +99,27 @@ SEGMENTS = [
 
 SEGMENT_LOOKUP = {segment["id"]: segment for segment in SEGMENTS}
 
-PAYMENT_METHODS = {
+BASE_PAYMENT_METHODS = {
     "bank_transfer": {
         "label": "Chuyển khoản ngân hàng",
         "description": "Khách tạo đơn, chuyển khoản thủ công và admin xác nhận thanh toán.",
         "instant": False,
     },
     "ewallet_manual": {
-        "label": "Ví điện tử thủ công",
-        "description": "Tạo giao dịch chờ duyệt, phù hợp khi dùng Momo hoặc ZaloPay thủ công.",
+        "label": "Ví điện tử thủ công (Momo / ZaloPay)",
+        "description": "Tạo giao dịch chờ duyệt, chuyển tiền qua Momo hoặc ZaloPay theo mã đơn hàng.",
         "instant": False,
     },
-    "sandbox": {
-        "label": "Thanh toán demo tức thì",
-        "description": "Luồng thanh toán nội bộ để test web ngay mà chưa cần cổng thanh toán thật.",
-        "instant": True,
-    },
 }
+
+if ENABLE_SANDBOX_PAYMENT:
+    BASE_PAYMENT_METHODS["sandbox"] = {
+        "label": "Thanh toán demo tức thì (Sandbox)",
+        "description": "Môi trường test dev: Giả lập thanh toán thành công tức thì để kiểm tra luồng mua acc.",
+        "instant": True,
+    }
+
+PAYMENT_METHODS = BASE_PAYMENT_METHODS
 
 PRODUCT_STYLES = [
     "linear-gradient(135deg, rgba(60,160,255,0.72), rgba(98,243,200,0.26))",
@@ -238,22 +278,30 @@ ERROR_TITLES = {
 }
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("SHOPACC_SECRET_KEY", DEFAULT_SECRET)
+app.config["SECRET_KEY"] = SECRET_KEY
 app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{DATABASE_PATH}"
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-app.config["DEBUG"] = os.environ.get("SHOPACC_DEBUG", "0").strip().lower() in {
-    "1",
-    "true",
-    "yes",
-    "on",
-}
+app.config["DEBUG"] = DEBUG
+
+# Cookie security settings
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = (
+    os.environ.get("SHOPACC_COOKIE_SECURE", "1" if IS_PROD else "0").strip().lower()
+    in {"1", "true", "yes", "on"}
+)
+app.config["PERMANENT_SESSION_LIFETIME"] = 86400 * 7
+
+# Shop runtime configuration from environment variables
+app.config["SHOPACC_BANK_NAME"] = os.environ.get("SHOPACC_BANK_NAME", "MB Bank (Ngân hàng Quân Đội)")
+app.config["SHOPACC_BANK_ACCOUNT"] = os.environ.get("SHOPACC_BANK_ACCOUNT", "0987654321")
+app.config["SHOPACC_BANK_HOLDER"] = os.environ.get("SHOPACC_BANK_HOLDER", "SHOP ACC PRO")
+app.config["SHOPACC_HOTLINE"] = os.environ.get("SHOPACC_HOTLINE", "0900.123.456")
+app.config["SHOPACC_TELEGRAM"] = os.environ.get("SHOPACC_TELEGRAM", "@shopaccpro_support")
+app.config["SHOPACC_ENABLE_SANDBOX"] = ENABLE_SANDBOX_PAYMENT
+app.config["SHOPACC_IS_PROD"] = IS_PROD
 
 db = SQLAlchemy(app)
-
-ADMIN_SEED_NAME = os.environ.get("SHOPACC_ADMIN_NAME", "Shop Owner").strip()
-ADMIN_SEED_EMAIL = os.environ.get("SHOPACC_ADMIN_EMAIL", "owner@shopacc.local").strip().lower()
-ADMIN_SEED_PASSWORD = os.environ.get("SHOPACC_ADMIN_PASSWORD", "Owner@2026!")
-ADMIN_MANAGEMENT_KEY = os.environ.get("SHOPACC_ADMIN_MANAGEMENT_KEY", "ManageKey@2026!")
 
 
 class User(db.Model):
@@ -293,6 +341,7 @@ class Product(db.Model):
     stock_status = db.Column(db.String(20), nullable=False, default="available", index=True)
     featured = db.Column(db.Integer, nullable=False, default=0)
     visual_style = db.Column(db.Text, nullable=False)
+    account_details = db.Column(db.Text, nullable=True, default="")
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.current_timestamp())
     updated_at = db.Column(db.DateTime, nullable=False, server_default=func.current_timestamp())
 
@@ -771,6 +820,17 @@ def api_admin_required(view):
 def ensure_database():
     db.create_all()
 
+    # Safe migration: ensure account_details column exists in products table without data loss
+    try:
+        with db.engine.connect() as conn:
+            res = conn.exec_driver_sql("PRAGMA table_info(products)")
+            existing_cols = [row[1] for row in res.fetchall()]
+            if "account_details" not in existing_cols:
+                conn.exec_driver_sql("ALTER TABLE products ADD COLUMN account_details TEXT DEFAULT ''")
+                conn.commit()
+    except Exception as exc:
+        app.logger.warning("Lỗi kiểm tra migration account_details: %s", exc)
+
     admin_user = User.query.filter_by(email=ADMIN_SEED_EMAIL).first()
     if admin_user is None:
         admin_user = User(
@@ -781,7 +841,8 @@ def ensure_database():
         )
         db.session.add(admin_user)
     else:
-        admin_user.full_name = ADMIN_SEED_NAME or admin_user.full_name
+        if os.environ.get("SHOPACC_ADMIN_NAME"):
+            admin_user.full_name = ADMIN_SEED_NAME
         admin_user.role = "admin"
 
     for legacy_email in ("admin@shopacc.local", "demo@shopacc.local"):
@@ -797,12 +858,14 @@ def ensure_database():
             AdminSetting(
                 id=1,
                 management_key_hash=generate_password_hash(ADMIN_MANAGEMENT_KEY),
-                updated_at=datetime.utcnow(),
+                updated_at=datetime.now(),
             )
         )
     else:
-        setting.management_key_hash = generate_password_hash(ADMIN_MANAGEMENT_KEY)
-        setting.updated_at = datetime.utcnow()
+        # Only overwrite DB key if explicitly configured in environment
+        if os.environ.get("SHOPACC_ADMIN_MANAGEMENT_KEY"):
+            setting.management_key_hash = generate_password_hash(ADMIN_MANAGEMENT_KEY)
+            setting.updated_at = datetime.now()
 
     if Product.query.count() == 0:
         for payload in SEED_PRODUCTS:
@@ -819,6 +882,9 @@ def inject_globals():
         "segment_label": segment_label,
         "csrf_token": csrf_token,
         "cart_count": len(get_cart_ids()),
+        "config": app.config,
+        "now_year": datetime.now().year,
+        "enable_sandbox": ENABLE_SANDBOX_PAYMENT,
     }
 
 
@@ -1103,9 +1169,24 @@ def checkout():
         product_status = "sold" if payment_meta["instant"] else "reserved"
 
         try:
-            latest_products = fetch_products_by_ids([product.id for product in products], only_available=True)
-            if len(latest_products) != len(products):
-                raise ValueError("Một số acc vừa hết hàng, vui lòng kiểm tra giỏ hàng lại.")
+            # Atomic reservation check: ensure no concurrent checkout buys the same account
+            for product in products:
+                rows_updated = (
+                    Product.query.filter(
+                        Product.id == product.id,
+                        Product.stock_status == "available",
+                    ).update(
+                        {
+                            "stock_status": product_status,
+                            "updated_at": datetime.now(),
+                        },
+                        synchronize_session="fetch",
+                    )
+                )
+                if rows_updated != 1:
+                    raise ValueError(
+                        f"Tài khoản '{product.title}' vừa được người khác đặt mua trước. Vui lòng kiểm tra lại giỏ hàng."
+                    )
 
             order = Order(
                 order_code=make_code("ORD"),
@@ -1115,12 +1196,12 @@ def checkout():
                 payment_status=payment_status,
                 payment_method=payment_method,
                 buyer_note=buyer_note,
-                updated_at=datetime.utcnow(),
+                updated_at=datetime.now(),
             )
             db.session.add(order)
             db.session.flush()
 
-            for product in latest_products:
+            for product in products:
                 db.session.add(
                     OrderItem(
                         order_id=order.id,
@@ -1129,8 +1210,6 @@ def checkout():
                         price=product.price,
                     )
                 )
-                product.stock_status = product_status
-                product.updated_at = datetime.utcnow()
 
             db.session.add(
                 Transaction(
@@ -1337,10 +1416,23 @@ def order_detail(order_id):
 
     items = OrderItem.query.filter_by(order_id=order.id).order_by(OrderItem.id.asc()).all()
     transaction = Transaction.query.filter_by(order_id=order.id).order_by(Transaction.id.desc()).first()
+
+    # Deliver account credentials ONLY if order is fully confirmed and paid
+    is_paid_and_completed = (order.payment_status == "paid" and order.status == "completed")
+    items_payload = []
+    for item in items:
+        item_data = order_item_to_dict(item)
+        if is_paid_and_completed:
+            prod = db.session.get(Product, item.product_id)
+            item_data["account_details"] = getattr(prod, "account_details", "") if prod else ""
+        else:
+            item_data["account_details"] = None
+        items_payload.append(item_data)
+
     return render_template(
         "order_detail.html",
         order=order_to_dict(order),
-        items=[order_item_to_dict(item) for item in items],
+        items=items_payload,
         transaction=transaction_to_dict(transaction) if transaction else None,
     )
 
@@ -1623,8 +1715,11 @@ def product_form_defaults(product=None):
             "stock_status": "available",
             "featured": 0,
             "visual_style": PRODUCT_STYLES[0],
+            "account_details": "",
         }
-    return product_to_dict(product)
+    data = product_to_dict(product)
+    data["account_details"] = getattr(product, "account_details", "") or ""
+    return data
 
 
 def extract_product_form(form_data):
@@ -1635,6 +1730,7 @@ def extract_product_form(form_data):
     rank_label = form_data.get("rank_label", "").strip()
     server_name = form_data.get("server_name", "").strip()
     security_info = form_data.get("security_info", "").strip()
+    account_details = form_data.get("account_details", "").strip()
     visual_style = form_data.get("visual_style", "").strip() or PRODUCT_STYLES[0]
     segment = form_data.get("segment", SEGMENTS[0]["id"])
     stock_status = form_data.get("stock_status", "available")
@@ -1673,6 +1769,7 @@ def extract_product_form(form_data):
         "skins": skins,
         "server_name": server_name,
         "security_info": security_info,
+        "account_details": account_details,
         "stock_status": stock_status,
         "featured": featured,
         "visual_style": visual_style,
@@ -1687,6 +1784,7 @@ def extract_product_form(form_data):
         "skins": skins,
         "server_name": server_name,
         "security_info": security_info,
+        "account_details": account_details,
         "stock_status": stock_status,
         "featured": featured,
         "visual_style": visual_style,
@@ -1712,7 +1810,7 @@ def admin_product_new():
             )
 
         product = Product(**form["payload"])
-        product.updated_at = datetime.utcnow()
+        product.updated_at = datetime.now()
         db.session.add(product)
         db.session.commit()
         flash("Đã thêm sản phẩm mới vào kho acc.", "success")
@@ -1750,7 +1848,7 @@ def admin_product_edit(product_id):
 
         for key, value in form["payload"].items():
             setattr(product, key, value)
-        product.updated_at = datetime.utcnow()
+        product.updated_at = datetime.now()
         db.session.commit()
         flash("Đã cập nhật sản phẩm.", "success")
         return redirect(url_for("admin_dashboard"))
@@ -1778,27 +1876,69 @@ def admin_update_payment(order_id):
     products = Product.query.filter(Product.id.in_(product_ids)).all() if product_ids else []
 
     if action == "mark_paid":
+        if order.status == "completed" and order.payment_status == "paid":
+            flash("Đơn hàng này đã được xác nhận thanh toán trước đó.", "info")
+            return redirect(url_for("admin_dashboard"))
+        if order.status == "cancelled" or order.payment_status == "cancelled":
+            flash("Không thể duyệt thanh toán cho đơn hàng đã bị hủy. Tài khoản có thể đã được mở bán lại.", "danger")
+            return redirect(url_for("admin_dashboard"))
+        if order.status != "awaiting_payment" or order.payment_status != "pending":
+            flash("Trạng thái đơn hàng không hợp lệ để xác nhận thanh toán.", "danger")
+            return redirect(url_for("admin_dashboard"))
+
+        # Verify no products in this order were already sold in another completed order
+        for product in products:
+            if product.stock_status == "sold":
+                other_sale = (
+                    db.session.query(OrderItem)
+                    .join(Order, Order.id == OrderItem.order_id)
+                    .filter(
+                        OrderItem.product_id == product.id,
+                        Order.id != order.id,
+                        Order.payment_status == "paid",
+                    )
+                    .first()
+                )
+                if other_sale:
+                    flash(
+                        f"Lỗi xung đột tồn kho: Tài khoản '{product.title}' đã bán hoàn tất trong đơn #{other_sale.order_id}!",
+                        "danger",
+                    )
+                    return redirect(url_for("admin_dashboard"))
+
         order.status = "completed"
         order.payment_status = "paid"
-        order.updated_at = datetime.utcnow()
+        order.updated_at = datetime.now()
         for transaction in Transaction.query.filter_by(order_id=order_id).all():
             transaction.status = "paid"
         for product in products:
             product.stock_status = "sold"
-            product.updated_at = datetime.utcnow()
+            product.updated_at = datetime.now()
         db.session.commit()
-        flash("Đã xác nhận thanh toán cho đơn hàng.", "success")
+        flash("Đã xác nhận thanh toán thành công. Thông tin tài khoản đã sẵn sàng bàn giao cho người mua.", "success")
+
     elif action == "cancel":
+        if order.status == "cancelled" and order.payment_status == "cancelled":
+            flash("Đơn hàng này đã bị hủy trước đó.", "info")
+            return redirect(url_for("admin_dashboard"))
+        if order.status == "completed" and order.payment_status == "paid":
+            flash("Không thể hủy đơn hàng đã thanh toán thành công để tránh làm sai lệch kho tài khoản đã bàn giao.", "danger")
+            return redirect(url_for("admin_dashboard"))
+        if order.status != "awaiting_payment" or order.payment_status != "pending":
+            flash("Chỉ có thể hủy đơn hàng đang chờ thanh toán.", "danger")
+            return redirect(url_for("admin_dashboard"))
+
         order.status = "cancelled"
         order.payment_status = "cancelled"
-        order.updated_at = datetime.utcnow()
+        order.updated_at = datetime.now()
         for transaction in Transaction.query.filter_by(order_id=order_id).all():
             transaction.status = "cancelled"
         for product in products:
-            product.stock_status = "available"
-            product.updated_at = datetime.utcnow()
+            if product.stock_status == "reserved":
+                product.stock_status = "available"
+                product.updated_at = datetime.now()
         db.session.commit()
-        flash("Đơn hàng đã bị hủy và acc đã quay lại kho.", "success")
+        flash("Đơn hàng đã bị hủy và các tài khoản game đã được đưa trở lại kho.", "success")
     else:
         flash("Hành động không hợp lệ.", "danger")
 
@@ -1876,6 +2016,10 @@ def admin_product_delete(product_id):
     if product is None:
         abort(404)
 
+    if product.stock_status == "reserved":
+        flash("Acc này đang được giữ chỗ trong một đơn hàng chờ thanh toán. Không thể xóa.", "warning")
+        return redirect(url_for("admin_dashboard"))
+
     linked_orders = OrderItem.query.filter_by(product_id=product_id).count()
     if linked_orders > 0:
         flash(
@@ -1897,7 +2041,7 @@ def api_health():
             "ok": True,
             "status": "healthy",
             "service": "shopacc",
-            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "timestamp": datetime.now().isoformat() + "Z",
         }
     )
 
